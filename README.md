@@ -2,7 +2,7 @@
 
 CodeNow is a small IDE for Linux, Windows and Android. It edits projects on this device or on any SSH host: nothing is installed on the server, CodeNow talks to `sshd` directly (SFTP for files, exec for Git, search and terminals). It uses JetBrains (IntelliJ) shortcuts and has Git built in.
 
-Download the AppImage, `.deb`, Windows installer or Android APK from [Releases](https://github.com/alijvhr/CodeNow/releases). Sizes: Windows installer 2 MB, `.deb` 3 MB, Android APK 8 MB, AppImage 78 MB (it carries its own WebKit; the `.deb` uses the system one).
+Download the AppImage, `.deb`, Windows installer or Android APK from [Releases](https://github.com/alijvhr/CodeNow/releases). Sizes: Windows installer 3 MB, `.deb` 4 MB, Android APK 9 MB, AppImage 83 MB (it carries its own WebKit; the `.deb` uses the system one).
 
 ## Use
 
