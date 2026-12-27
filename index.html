@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="color-scheme" content="dark light">
+    <title>CodeNow</title>
+    <link rel="icon" href="/icon.svg">
+</head>
+<body>
+<div class="app" data-app>
+    <header class="titlebar">
+        <button class="ib" type="button" data-open-projects title="Projects" aria-label="Projects"><i data-icon="layout-grid"></i></button>
+        <button class="project-name" type="button" data-open-projects data-project-name title="Open project">CodeNow</button>
+        <span class="spacer"></span>
+        <button class="ib" type="button" data-search-everywhere title="Search Everywhere (Shift Shift)" aria-label="Search everywhere"><i data-icon="search"></i></button>
+        <button class="ib" type="button" data-open-settings title="Settings (Ctrl+Alt+S)" aria-label="Settings"><i data-icon="settings"></i></button>
+    </header>
+    <nav class="activity" aria-label="Tool windows">
+        <button class="ib" type="button" data-activity="explorer" title="Project (Alt+1)" aria-label="Project" aria-pressed="false"><i data-icon="files"></i></button>
+        <button class="ib" type="button" data-activity="find" title="Find in Files (Ctrl+Shift+F)" aria-label="Find in files" aria-pressed="false"><i data-icon="file-search"></i></button>
+        <button class="ib" type="button" data-activity="git" title="Commit (Alt+0)" aria-label="Commit" aria-pressed="false"><i data-icon="git-commit-horizontal"></i></button>
+        <button class="ib" type="button" data-activity="log" title="Git log (Alt+9)" aria-label="Git log"><i data-icon="git-merge"></i></button>
+        <button class="ib" type="button" data-activity="terminal" title="Terminal (Alt+F12)" aria-label="Terminal"><i data-icon="square-terminal"></i></button>
+    </nav>
+    <aside class="sidebar" aria-label="Tool window">
+        <button class="ib side-close" type="button" data-side-close title="Close" aria-label="Close tool window"><i data-icon="x"></i></button>
+        <section data-side-view="explorer" hidden></section>
+        <section data-side-view="find" hidden></section>
+        <section data-side-view="git" hidden></section>
+    </aside>
+    <div class="side-resize" data-side-resize role="separator" aria-orientation="vertical" aria-label="Resize tool window"></div>
+    <main class="workbench" data-workbench aria-label="Editors"></main>
+    <section class="panel" aria-label="Bottom panel">
+        <div class="panel-resize" data-panel-resize role="separator" aria-orientation="horizontal" aria-label="Resize panel"></div>
+        <div class="panel-head" role="tablist">
+            <button class="panel-tab" type="button" role="tab" data-panel-tab="terminal">Terminal</button>
+            <button class="panel-tab" type="button" role="tab" data-panel-tab="git">Git</button>
+            <span class="spacer"></span>
+            <button class="ib" type="button" data-panel-close title="Hide (Shift+Esc)" aria-label="Hide panel"><i data-icon="chevron-down"></i></button>
+        </div>
+        <div class="panel-view" data-panel-view="terminal" hidden></div>
+        <div class="panel-view" data-panel-view="git" hidden></div>
+    </section>
+    <footer class="statusbar">
+        <button class="status-item" type="button" data-status-branch title="Git branches (Ctrl+Shift+`)" hidden></button>
+        <span class="status-item muted" data-status-task aria-live="polite"></span>
+        <span class="spacer"></span>
+        <button class="status-item" type="button" data-status-cursor title="Go to line (Ctrl+G)"></button>
+        <span class="status-item" data-status-language></span>
+        <button class="status-item" type="button" data-status-indent title="Indentation"></button>
+        <span class="status-item">UTF-8</span>
+        <span class="status-item" data-status-target></span>
+    </footer>
+    <div class="extra-keys" data-extra-keys hidden role="toolbar" aria-label="Extra keys"></div>
+</div>
+<div class="welcome" data-welcome hidden></div>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
