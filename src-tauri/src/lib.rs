@@ -79,15 +79,53 @@ async fn term_close(id: String, terminals: State<'_, Terminals>) -> Result<(), S
     Ok(())
 }
 
+/// How this build updates itself: "nsis", "appimage" and "deb" through the Tauri updater, "android" through the APK
+/// plugin; None for builds without an updater (dev builds, other bundles).
+#[tauri::command]
+fn update_platform() -> Option<&'static str> {
+    if cfg!(target_os = "android") {
+        return Some("android");
+    }
+    match tauri::utils::platform::bundle_type()? {
+        tauri::utils::config::BundleType::Nsis => Some("nsis"),
+        tauri::utils::config::BundleType::AppImage => Some("appimage"),
+        tauri::utils::config::BundleType::Deb => Some("deb"),
+        _ => None,
+    }
+}
+
+/// The Windows updater keeps the installer in `%TEMP%\CodeNow-<version>-updater-*` and exits; remove those folders once
+/// the app runs again. (On Linux the updater removes its temporary files itself; Android clears its cache in the plugin.)
+fn remove_update_leftovers(app_name: &str) {
+    let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
+    let prefix = format!("{app_name}-");
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with(&prefix) && name.contains("-updater-") && entry.path().is_dir() {
+            // An installer that is still running keeps its folder; the next start removes it.
+            let _ = std::fs::remove_dir_all(entry.path());
+        }
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build());
+    #[cfg(desktop)]
+    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_process::init());
+    #[cfg(target_os = "android")]
+    let builder = builder.plugin(tauri_plugin_apk_update::init());
+    builder
+        .setup(|app| {
+            let name = app.package_info().name.clone();
+            std::thread::spawn(move || remove_update_leftovers(&name));
+            Ok(())
+        })
         .manage(Pool::default())
         .manage(Terminals::default())
         .invoke_handler(tauri::generate_handler![
             ssh_fingerprint, ssh_forget, fs_home, fs_list, fs_read, fs_bytes, fs_write, fs_create, fs_rename, fs_delete, run_command,
-            term_start, term_input, term_close
+            term_start, term_input, term_close, update_platform
         ])
         .run(tauri::generate_context!())
         .expect("Could not start CodeNow");

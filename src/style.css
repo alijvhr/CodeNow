@@ -162,6 +162,7 @@ button.status-item { cursor: pointer; }
 button.status-item:hover { background: var(--panel-2); color: var(--fg); }
 .status-item .icon { width: 13px; height: 13px; }
 .behind { color: var(--git-added); } .ahead { color: var(--git-modified); }
+.status-item.update { color: var(--accent); font-weight: 600; }
 
 /* Tool windows */
 .view-head { display: flex; align-items: center; gap: 2px; padding: 4px 6px 4px 10px; border-bottom: 1px solid var(--border); min-height: 36px; }

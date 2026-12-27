@@ -21,6 +21,7 @@ import { mountProjects, showWelcome } from './projects.js';
 import { openPalette, registerActions, allActions, runAction } from './palette.js';
 import { duplicate, jetbrainsKeymap } from './keymap.js';
 import { languages } from './languages.js';
+import { startUpdates, updateSection } from './updates.js';
 import { mountBreadcrumbs } from './breadcrumbs.js';
 import { renameSymbol } from './rename.js';
 
@@ -362,6 +363,7 @@ function openSettings() {
         field('Phone key row', select('extraKeys', [['auto', 'On phones'], ['always', 'Always'], ['never', 'Never']])),
         el('h3', {}, 'Files'),
         field('Autosave', select('autosave', [['focus', 'When the window loses focus (JetBrains)'], ['delay', 'After a short delay'], ['off', 'Off']])),
+        updateSection(),
         el('h3', {}, 'Git'),
         field('Auto fetch every (minutes)', number('autoFetch', 0, 120), '0 turns auto fetch off.'),
         field('Update project with', select('updateMethod', [['merge', 'Merge'], ['rebase', 'Rebase']])),
@@ -450,3 +452,4 @@ showView(isMobile() ? '' : 'explorer');
 shell.classList.add('panel-hidden');
 mountProjects($('[data-welcome]'));
 if (!native) document.documentElement.classList.add('browser-preview');
+startUpdates();

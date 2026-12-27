@@ -4,7 +4,8 @@ import { mockInvoke } from './mock-backend.js';
 const tauri = globalThis.__TAURI_INTERNALS__;
 export const native = Boolean(tauri);
 let api;
-const call = async (command, args = {}) => {
+/** A raw backend command (plugins included); the browser preview answers unknown ones with null. */
+export const call = async (command, args = {}) => {
     if (!native) return mockInvoke(command, args);
     api ??= await import('@tauri-apps/api/core');
     return api.invoke(command, args);

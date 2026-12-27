@@ -38,7 +38,7 @@ jobs:
 
   desktop:
     needs: test
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -71,11 +71,15 @@ jobs:
         with:
           workspaces: src-tauri
       - run: npm ci
-      - name: Build
+      - name: Build and sign the update artifacts
         shell: bash
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
-        run: npm run tauri -- build --ci --bundles ${{ matrix.builder }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          printf '%s\n' '{"bundle":{"createUpdaterArtifacts":true}}' > tauri-updater.json
+          npm run tauri -- build --ci --bundles ${{ matrix.builder }} --config tauri-updater.json
       - name: Collect installer
         shell: bash
         run: |
@@ -86,7 +90,9 @@ jobs:
             nsis) package=$(find src-tauri/target/release/bundle/nsis -maxdepth 1 -name '*-setup.exe' -print -quit) ;;
           esac
           test -f "$package"
+          test -s "$package.sig"
           cp "$package" "release/${{ matrix.artifact }}"
+          cp "$package.sig" "release/${{ matrix.artifact }}.sig"
           ls -la release
       - uses: actions/upload-artifact@v6
         with:
@@ -96,7 +102,7 @@ jobs:
 
   android:
     needs: test
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -135,17 +141,10 @@ jobs:
           keys=$(mktemp)
           aligned=$(mktemp --suffix=.apk)
           trap 'rm -f "$keys" "$aligned"' EXIT
-          if [ -n "$ANDROID_KEYSTORE" ]; then
-            printf '%s' "$ANDROID_KEYSTORE" | base64 -d > "$keys"
-            alias="${ANDROID_KEY_ALIAS:-codenow}"
-          else
-            # shortcut: without the ANDROID_KEYSTORE secret the APK gets a one-off key, so it cannot update over an earlier install; add the secret to fix.
-            echo "::warning::ANDROID_KEYSTORE is not set; signing with a one-off key."
-            rm -f "$keys"
-            ANDROID_KEYSTORE_PASSWORD=$(openssl rand -hex 16)
-            keytool -genkeypair -keystore "$keys" -storetype PKCS12 -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias codenow -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=CodeNow"
-            alias=codenow
-          fi
+          # In-app updates need every APK signed with the same key.
+          test -n "$ANDROID_KEYSTORE" || { echo "::error::ANDROID_KEYSTORE is not set"; exit 1; }
+          printf '%s' "$ANDROID_KEYSTORE" | base64 -d > "$keys"
+          alias="${ANDROID_KEY_ALIAS:-codenow}"
           export ANDROID_KEYSTORE_PASSWORD
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' -print -quit)
           tools="$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)"
@@ -172,12 +171,41 @@ jobs:
         with:
           path: release
           merge-multiple: true
+      - name: Verify the update signatures
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y minisign
+          pubkey=$(jq -r '.plugins.updater.pubkey' src-tauri/tauri.conf.json | base64 -d | tail -n 1)
+          for package in release/CodeNow-linux-x86_64.AppImage release/CodeNow-linux-amd64.deb release/CodeNow-windows-x64-setup.exe; do
+            minisign -Vm "$package" -P "$pubkey" -x <(base64 -d "$package.sig")
+          done
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="v$(node -p 'require("./package.json").version')"
-          (cd release && sha256sum CodeNow-* > SHA256SUMS.txt)
+          base_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/download/$version"
+          (
+            cd release
+            # The updater picks "<os>-<arch>-<bundle>" first, so each installed bundle updates with its own kind.
+            jq -n --arg version "${version#v}" --arg base "$base_url" \
+              --rawfile appimage CodeNow-linux-x86_64.AppImage.sig \
+              --rawfile deb CodeNow-linux-amd64.deb.sig \
+              --rawfile nsis CodeNow-windows-x64-setup.exe.sig '
+                def asset($name; $sig): {url: ($base + "/" + $name), signature: ($sig | rtrimstr("\n") | rtrimstr("\r"))};
+                {
+                  version: $version,
+                  platforms: {
+                    "linux-x86_64": asset("CodeNow-linux-x86_64.AppImage"; $appimage),
+                    "linux-x86_64-appimage": asset("CodeNow-linux-x86_64.AppImage"; $appimage),
+                    "linux-x86_64-deb": asset("CodeNow-linux-amd64.deb"; $deb),
+                    "windows-x86_64": asset("CodeNow-windows-x64-setup.exe"; $nsis),
+                    "windows-x86_64-nsis": asset("CodeNow-windows-x64-setup.exe"; $nsis)
+                  }
+                }
+              ' > latest.json
+            sha256sum CodeNow-* latest.json > SHA256SUMS.txt
+          )
           if gh release view "$version" >/dev/null 2>&1; then
             gh release upload "$version" release/* --clobber
           else

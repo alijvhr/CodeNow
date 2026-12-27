@@ -1,0 +1,7 @@
+{
+    "identifier": "android-updates",
+    "description": "Find the latest CodeNow APK, download it and open the system installer.",
+    "windows": ["main"],
+    "platforms": ["android"],
+    "permissions": ["apk-update:allow-latest", "apk-update:allow-install"]
+}

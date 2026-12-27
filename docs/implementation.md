@@ -44,6 +44,10 @@ Commit uses `git add -A -- <checked paths>` then `git commit --only -- <paths>`,
 
 Auto fetch runs `git fetch --all --prune --quiet` on the configured interval while the window is visible; status refreshes on focus, saves and file changes.
 
+## Updates
+
+`update_platform` (Rust) reports how the running build updates, from the bundle type Tauri stamps into the binary: `nsis`, `appimage` and `deb` use `tauri-plugin-updater` with `latest.json` from the latest GitHub release (minisign-signed artifacts, verified in CI before publishing; the release lists `<os>-<arch>-<bundle>` entries so a `.deb` install updates with the `.deb`); `android` uses the local plugin `src-tauri/plugins/apk-update` (Kotlin: GitHub API for the latest release, download of the APK into `cache/updates/`, the system installer through a `FileProvider`, which checks the signing key). Dev builds and other bundles report none and show no updater. Residual files: the Windows updater keeps `%TEMP%\CodeNow-<version>-updater-*` with the installer and exits, so `run()` removes those folders at startup; the Android plugin clears `cache/updates/` when it loads; on Linux the updater removes its temporary files itself. `src/updates.js` runs the check and install and saves open files first.
+
 ## Size
 
 The release profile uses `opt-level = "s"`, LTO, one codegen unit, `panic = "abort"` and stripping. Languages, the diff view, Markdown and the terminal are separate chunks loaded on first use.

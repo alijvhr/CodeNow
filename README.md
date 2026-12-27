@@ -22,6 +22,8 @@ Download the AppImage, `.deb`, Windows installer or Android APK from [Releases](
 - **Phones.** Tool windows open full screen from the bottom bar. A key row above the keyboard has Esc, Tab, arrows, Search Everywhere, Recent files, Find Action, go to definition, extend and shrink selection, brackets and symbols, undo, redo, find, comment, duplicate, completion and save. Double-tap an empty part of the title or tab bar for Search Everywhere; swipe from the left edge for the Project window. Pinch the editor or terminal to change the font size.
 - **Settings** (`Ctrl+Alt+S`): theme (System, Darcula, IntelliJ Light, High Contrast Dark and Light, Warm Dark, Deep Blue, Solar Dark and Light, Soft Light), rainbow brackets, editor font, size and line height, keymap, view mode, tabs, wrapping, line numbers, whitespace, autosave, Git auto fetch, update method and automatic conflict resolution, and the full keymap reference.
 
+- **Updates.** The installed app checks for a new release a few seconds after it starts; **Update to …** in the status bar, or **Settings → Updates**, installs it. Unsaved files are saved first. On Windows, the Linux AppImage and the `.deb` (which asks for your password) CodeNow downloads the signed update, installs it and restarts. On Android it downloads the APK and opens the system installer (allow CodeNow to install apps the first time). Leftover installer files are deleted on the next start. Builds installed before 1.1.0 must be updated by hand once (Android: uninstall the old APK first, as it was signed with another key).
+
 Remote Git uses the server's `git` and credentials. Local Git, search and file listing use `git` on your PATH (search and Go to File fall back to scanning files without it). The Android app edits SSH projects and folders in its own storage; local terminals and local Git need the desktop app.
 
 ## Build
@@ -36,5 +38,7 @@ npm run tauri dev             # run the desktop app
 npm run tauri build           # installers in src-tauri/target/release/bundle
 npm run tauri android build   # Android (after `npm run tauri android init`)
 ```
+
+Releases are signed in GitHub Actions with the secrets `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` (desktop updates; the public key is in `src-tauri/tauri.conf.json`) and `ANDROID_KEYSTORE` (base64 PKCS12, alias `codenow` or `ANDROID_KEY_ALIAS`) with `ANDROID_KEYSTORE_PASSWORD`. Keep backups of both keys: installed apps accept updates only with the same keys.
 
 `npm run dev` serves the UI in a browser against an in-memory demo project. The browser checks in `tests/` are described in [docs/implementation.md](docs/implementation.md#tests). Pushing `main` builds and publishes a release through GitHub Actions.

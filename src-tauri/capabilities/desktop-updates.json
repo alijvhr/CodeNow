@@ -1,0 +1,7 @@
+{
+    "identifier": "desktop-updates",
+    "description": "Check, download and install signed CodeNow updates, then restart.",
+    "windows": ["main"],
+    "platforms": ["linux", "windows", "macOS"],
+    "permissions": ["updater:allow-check", "updater:allow-download-and-install", "process:allow-restart"]
+}
