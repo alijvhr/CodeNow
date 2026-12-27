@@ -1,5 +1,6 @@
 /* Contract: shared DOM helpers: element builder, dialogs (text, confirm, choice), toasts, context menus and the app event bus. */
 import { icon } from './icons.js';
+import { activeDocument } from './state.js';
 
 export const $ = (selector, root = document) => root.querySelector(selector);
 export const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
@@ -28,7 +29,8 @@ export const emit = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { 
 export const on = (name, handler) => bus.addEventListener(name, (event) => handler(event.detail));
 
 export const toast = (message, kind = 'info', ms = 4000) => {
-    const host = $('[data-toasts]') ?? document.body.appendChild(el('div.toasts', { 'data-toasts': '', role: 'status', 'aria-live': 'polite' }));
+    const doc = activeDocument();
+    const host = $('[data-toasts]', doc) ?? doc.body.appendChild(el('div.toasts', { 'data-toasts': '', role: 'status', 'aria-live': 'polite' }));
     const item = el(`div.toast.${kind}`, {}, String(message));
     host.append(item);
     setTimeout(() => item.remove(), kind === 'error' ? Math.max(ms, 8000) : ms);
@@ -41,7 +43,7 @@ export const modal = (title, build, { wide = false } = {}) => new Promise((resol
     const close = (value) => { dialog.close(); dialog.remove(); resolve(value); };
     dialog.append(el('header.modal-head', {}, el('strong', {}, title), iconButton('x', 'Close', () => close(undefined))), build(close));
     dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(undefined); });
-    document.body.append(dialog);
+    activeDocument().body.append(dialog);
     dialog.showModal();
     dialog.querySelector('[autofocus], input, textarea, select, button.pri')?.focus();
 });
@@ -66,6 +68,7 @@ export const confirmAction = async (title, message, label = 'OK', danger = false
     (await askChoice(title, message, [{ label: 'Cancel', value: false }, { label, value: true, primary: !danger, danger }])) === true;
 
 let openMenu = null;
+const dismissMenu = (event) => { if (openMenu && !openMenu.contains(event.target)) openMenu.remove(); };
 /** A context menu at the pointer or under `anchor`; items = [{ label, run, shortcut?, disabled? } | '-']. */
 export const showMenu = (event, items, anchor) => {
     openMenu?.remove();
@@ -73,7 +76,10 @@ export const showMenu = (event, items, anchor) => {
     const menu = el('div.menu', { role: 'menu' }, items.filter(Boolean).map((item) => item === '-' ? el('hr') :
         el('button.menu-item', { type: 'button', role: 'menuitem', disabled: item.disabled, onclick: () => { menu.remove(); item.run(); } },
             el('span', {}, item.label), item.shortcut ? el('kbd', {}, item.shortcut) : null)));
-    document.body.append(menu);
+    const doc = anchor?.ownerDocument ?? event?.target?.ownerDocument ?? activeDocument();
+    const { innerWidth, innerHeight } = doc.defaultView;
+    doc.addEventListener('pointerdown', dismissMenu);
+    doc.body.append(menu);
     const rect = anchor?.getBoundingClientRect();
     const x = rect ? rect.left : event?.clientX ?? 0;
     const y = rect ? rect.bottom : event?.clientY ?? 0;
@@ -85,13 +91,12 @@ export const showMenu = (event, items, anchor) => {
     menu.querySelector('button:not([disabled])')?.focus();
     menu.addEventListener('keydown', (key) => {
         const buttons = $$('button:not([disabled])', menu);
-        const index = buttons.indexOf(document.activeElement);
+        const index = buttons.indexOf(menu.ownerDocument.activeElement);
         if (key.key === 'Escape') menu.remove();
         if (key.key === 'ArrowDown') buttons[(index + 1) % buttons.length]?.focus();
         if (key.key === 'ArrowUp') buttons[(index - 1 + buttons.length) % buttons.length]?.focus();
     });
 };
-globalThis.document?.addEventListener('pointerdown', (event) => { if (openMenu && !openMenu.contains(event.target)) openMenu.remove(); });
 
 /** Runs `task` with a busy indicator; reports a thrown error as a toast and returns undefined. */
 export const busy = async (label, task) => {

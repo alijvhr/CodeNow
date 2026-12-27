@@ -9,6 +9,8 @@ const hidden = new Set(['.git']);
 let tree;
 let expanded = new Set();
 let selected = null;
+// A second file picked with Ctrl+click or "Select for compare".
+let marked = null;
 let statuses = new Map();
 const key = () => `codenow-expanded-${app.project?.id}`;
 
@@ -20,10 +22,18 @@ const row = (path, type, depth) => {
     const item = el('li', { role: 'treeitem', 'aria-expanded': type === 'directory' ? String(open) : null, dataset: { path, type } });
     const button = el('button.tree-row', {
         type: 'button', style: `padding-inline-start: ${depth * 14 + 6}px`, dataset: { git: statusOf(path, type) },
-        'aria-selected': String(selected === path),
-        onclick: () => select(path, type, item),
+        'aria-selected': String(selected === path || marked === path),
+        onclick: (event) => {
+            if ((event.ctrlKey || event.metaKey) && type === 'file' && selected && selected !== path) { marked = path; button.setAttribute('aria-selected', 'true'); return; }
+            marked = null;
+            select(path, type, item);
+        },
         ondblclick: () => { if (type === 'file') openFile(path); },
-        oncontextmenu: (event) => { select(path, type, item, false); showMenu(event, menu(path, type)); },
+        oncontextmenu: (event) => {
+            // Right-clicking one of two picked files keeps both.
+            if (!marked || (path !== selected && path !== marked)) { marked = null; select(path, type, item, false); }
+            showMenu(event, menu(path, type));
+        },
     }, icon(type === 'directory' ? (open ? 'chevron-down' : 'chevron-right') : 'file', 'twisty'),
     type === 'directory' ? icon(open ? 'folder-open' : 'folder') : null, el('span', {}, name));
     item.append(button);
@@ -128,6 +138,15 @@ export const deleteEntry = async (path = selected) => {
     }
 };
 
+// Ctrl+click needs a keyboard, so the menu can also remember one file and compare it with the next.
+let compareBase = null;
+const compareItems = (path, type) => {
+    if (type !== 'file') return [];
+    if (marked) return [{ label: 'Compare files', run: () => emit('compare-files', [selected, marked]) }];
+    return [{ label: 'Select for compare', run: () => { compareBase = path; } },
+        compareBase && compareBase !== path ? { label: `Compare with ${baseName(compareBase)}`, run: () => emit('compare-files', [compareBase, path]) } : null];
+};
+
 const menu = (path, type) => [
     { label: 'New file', shortcut: 'Alt+Insert', run: () => newEntry(false, path) },
     { label: 'New folder', run: () => newEntry(true, path) },
@@ -144,6 +163,9 @@ const menu = (path, type) => [
     type === 'file' ? { label: 'Git: show history', run: () => emit('file-history', path) } : null,
     type === 'file' ? { label: 'Git: show diff', run: () => emit('file-diff', path) } : null,
     type === 'file' ? { label: 'Git: rollback…', run: () => emit('file-rollback', path) } : null,
+    type === 'file' ? { label: 'Git: compare with branch or revision…', run: () => emit('file-compare', path) } : null,
+    type === 'file' ? { label: 'Compare with clipboard', run: () => emit('file-clipboard', path) } : null,
+    ...compareItems(path, type),
     '-',
     { label: 'Refresh', run: refreshTree },
 ];
@@ -166,8 +188,9 @@ export const mountExplorer = (container) => {
     tree = el('ul.tree', { role: 'tree', 'aria-label': 'Project files', tabindex: '-1',
         onkeydown: (event) => {
             const rows = [...tree.querySelectorAll('.tree-row')];
-            const index = rows.indexOf(document.activeElement);
-            const item = document.activeElement?.closest('li');
+            const { activeElement } = tree.ownerDocument;
+            const index = rows.indexOf(activeElement);
+            const item = activeElement?.closest('li');
             if (event.key === 'ArrowDown') { event.preventDefault(); rows[index + 1]?.focus(); }
             if (event.key === 'ArrowUp') { event.preventDefault(); rows[index - 1]?.focus(); }
             if (event.key === 'F2' || (event.key === 'F6' && event.shiftKey)) { event.preventDefault(); renameEntry(item?.dataset.path); }
@@ -185,6 +208,8 @@ export const mountExplorer = (container) => {
     on('project', () => {
         try { expanded = new Set(JSON.parse(localStorage.getItem(key()) ?? '[]')); } catch { expanded = new Set(); }
         selected = null;
+        marked = null;
+        compareBase = null;
         refreshTree();
     });
     on('git-status', (map) => {

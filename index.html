@@ -12,7 +12,21 @@
     <header class="titlebar">
         <button class="ib" type="button" data-open-projects title="Projects" aria-label="Projects"><i data-icon="layout-grid"></i></button>
         <button class="project-name" type="button" data-open-projects data-project-name title="Open project">CodeNow</button>
+        <button class="branch-widget" type="button" data-branch-widget title="Git branches (Ctrl+Shift+`)" hidden></button>
         <span class="spacer"></span>
+        <div class="toolbar" role="toolbar" aria-label="Edit">
+            <button class="ib" type="button" data-action="back" title="Back (Ctrl+Alt+Left)" aria-label="Back" data-wide><i data-icon="arrow-left"></i></button>
+            <button class="ib" type="button" data-action="forward" title="Forward (Ctrl+Alt+Right)" aria-label="Forward" data-wide><i data-icon="arrow-right"></i></button>
+            <button class="ib" type="button" data-action="undo" title="Undo (Ctrl+Z)" aria-label="Undo"><i data-icon="undo-2"></i></button>
+            <button class="ib" type="button" data-action="redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo"><i data-icon="redo-2"></i></button>
+            <button class="ib" type="button" data-action="saveAll" title="Save All (Ctrl+S)" aria-label="Save All" data-wide><i data-icon="save"></i></button>
+            <button class="ib" type="button" data-action="find" title="Find (Ctrl+F)" aria-label="Find" data-wide><i data-icon="search-code"></i></button>
+            <button class="ib" type="button" data-action="replace" title="Replace (Ctrl+R)" aria-label="Replace" data-wide><i data-icon="replace"></i></button>
+            <button class="ib" type="button" data-action="reformat" title="Reformat Code (Ctrl+Alt+L)" aria-label="Reformat Code" data-wide><i data-icon="wand-sparkles"></i></button>
+            <button class="ib" type="button" data-action="commentLine" title="Comment Line (Ctrl+/)" aria-label="Comment Line" data-wide><i data-icon="comment-line"></i></button>
+            <button class="ib" type="button" data-action="splitRight" title="Split Right (Ctrl+\)" aria-label="Split Right" data-wide><i data-icon="columns-2"></i></button>
+            <button class="ib" type="button" data-toolbar-more title="More actions" aria-label="More actions" aria-haspopup="menu"><i data-icon="ellipsis-vertical"></i></button>
+        </div>
         <button class="ib" type="button" data-search-everywhere title="Search Everywhere (Shift Shift)" aria-label="Search everywhere"><i data-icon="search"></i></button>
         <button class="ib" type="button" data-open-settings title="Settings (Ctrl+Alt+S)" aria-label="Settings"><i data-icon="settings"></i></button>
     </header>
@@ -25,6 +39,7 @@
     </nav>
     <aside class="sidebar" aria-label="Tool window">
         <button class="ib side-close" type="button" data-side-close title="Close" aria-label="Close tool window"><i data-icon="x"></i></button>
+        <button class="ib side-detach" type="button" data-detach-side title="Open in new window" aria-label="Open tool window in new window"><i data-icon="external-link"></i></button>
         <section data-side-view="explorer" hidden></section>
         <section data-side-view="find" hidden></section>
         <section data-side-view="git" hidden></section>
@@ -37,6 +52,7 @@
             <button class="panel-tab" type="button" role="tab" data-panel-tab="terminal">Terminal</button>
             <button class="panel-tab" type="button" role="tab" data-panel-tab="git">Git</button>
             <span class="spacer"></span>
+            <button class="ib" type="button" data-detach-panel title="Open in new window" aria-label="Open panel in new window"><i data-icon="external-link"></i></button>
             <button class="ib" type="button" data-panel-close title="Hide (Shift+Esc)" aria-label="Hide panel"><i data-icon="chevron-down"></i></button>
         </div>
         <div class="panel-view" data-panel-view="terminal" hidden></div>

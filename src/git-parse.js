@@ -81,3 +81,27 @@ export const parseLog = (output) => output.split('\x1e').map((record) => record.
     const [hash, parents, author, email, time, refs, subject] = record.split('\x1f');
     return { hash, parents: parents ? parents.split(' ') : [], author, email, time: Number(time) * 1000, refs: refs ? refs.split(', ').filter(Boolean) : [], subject };
 });
+
+/** Parses `git diff --name-status -z` (renames and copies carry the old path first). */
+export const parseNameStatus = (output) => {
+    const fields = output.split('\0');
+    const files = [];
+    for (let index = 0; index < fields.length; index++) {
+        const code = fields[index][0];
+        if (!code) continue;
+        const from = code === 'R' || code === 'C' ? fields[++index] : undefined;
+        files.push({ code, path: fields[++index], ...(from ? { from } : {}) });
+    }
+    return files;
+};
+
+/** Parses `git for-each-ref --format=%(refname)%1f%(refname:short)%1f%(upstream:short)%1f%(upstream:track)` of heads and remotes. */
+export const parseRefs = (output) => output.split('\n').filter(Boolean).map((line) => line.split('\x1f'))
+    .filter(([ref]) => !/^refs\/remotes\/.+\/HEAD$/.test(ref))
+    .map(([ref, name, upstream = '', track = '']) => ({ remote: ref.startsWith('refs/remotes/'), name, upstream, track }));
+
+/** Branch names from `git reflog --format=%gs`, most recently checked out first. */
+export const parseRecent = (output) => [...new Set(output.split('\n').flatMap((line) => {
+    const match = /^checkout: moving from (\S+) to (\S+)$/.exec(line);
+    return match ? [match[2], match[1]] : [];
+}))];

@@ -1,11 +1,11 @@
 /* Contract: built-in Git as in JetBrains IDEs: commit view, rollback, diff, branches, update project, push, stash, auto fetch, log with graph, and conflict resolution with automatic merging of simple conflicts. */
 import { fs, run, join, baseName } from './backend.js';
-import { app, relative } from './state.js';
+import { app, isMobile, relative } from './state.js';
 import { el, emit, on, askText, askChoice, confirmAction, modal, showMenu, toast, iconButton, busy } from './ui.js';
 import { icon } from './icons.js';
 import { settings } from './settings.js';
 import { openDiff, openFile, openDocs, reloadAll, saveAll, setGitStates } from './workbench.js';
-import { graphLanes, parseLog, parseStatus } from './git-parse.js';
+import { graphLanes, parseLog, parseNameStatus, parseRecent, parseRefs, parseStatus } from './git-parse.js';
 import { autoResolve, hasConflicts } from './merge-resolve.js';
 
 const mergeConfig = ['-c', 'merge.conflictStyle=diff3', '-c', 'rerere.enabled=true', '-c', 'rerere.autoUpdate=true', '-c', 'core.editor=true'];
@@ -15,6 +15,7 @@ let operation = null;
 let view;
 let logView;
 let statusButton;
+let branchWidget;
 let fetchTimer;
 const unchecked = new Set();
 
@@ -78,13 +79,15 @@ const publish = () => {
 const conflicts = () => (status?.files ?? []).filter((file) => file.state === 'conflict');
 
 const renderStatusButton = () => {
-    if (!statusButton) return;
-    statusButton.hidden = !repo;
-    if (!repo) return;
     const name = status?.detached ? 'detached HEAD' : status?.branch || '…';
-    statusButton.replaceChildren(icon('git-branch'), el('span', {}, name),
-        status?.behind ? el('span.behind', { title: `${status.behind} incoming commits` }, `↓${status.behind}`) : null,
-        status?.ahead ? el('span.ahead', { title: `${status.ahead} outgoing commits` }, `↑${status.ahead}`) : null);
+    for (const button of [statusButton, branchWidget]) {
+        if (!button) continue;
+        button.hidden = !repo;
+        if (!repo) continue;
+        button.replaceChildren(icon('git-branch'), el('span', {}, name),
+            status?.behind ? el('span.behind', { title: `${status.behind} incoming commits` }, `↓${status.behind}`) : '',
+            status?.ahead ? el('span.ahead', { title: `${status.ahead} outgoing commits` }, `↑${status.ahead}`) : '');
+    }
 };
 
 // ---- Commit view -------------------------------------------------------------------------------
@@ -188,13 +191,87 @@ const commit = async (push) => {
     if (push) pushDialog();
 };
 
+// ---- Diff -------------------------------------------------------------------------------
+
+/** The text of a project file as the editor has it, else from disk; '' if it cannot be read. */
+const workingText = async (path) => {
+    const open = openDocs().find((doc) => doc.path === path);
+    return open ? [...open.editors][0].view.state.doc.toString() : fs.read(app.target, path).then((file) => file.content, () => '');
+};
+
+const textAt = async (rev, path) => {
+    const output = await git(['show', `${rev}:${path}`], { allowFail: true });
+    return output.code === 0 ? output.stdout : '';
+};
+
+/** Diffs the repository file `path` between revision `from` and revision `to`, or the working tree without `to`. */
+const diffRevision = async ({ from, to, path, oldPath = path, fromLabel = from }) => {
+    const full = join(app.root, path);
+    openDiff({ title: `${baseName(path)} (${to ? `${fromLabel} ↔ ${to}` : fromLabel})`, left: await textAt(from, oldPath), right: to ? await textAt(to, path) : await workingText(full),
+        path: full, leftLabel: fromLabel, rightLabel: to ?? 'Your version', editable: !to });
+};
+
 export const showDiff = async (path) => {
     const rel = relative(path);
-    const head = await git(['show', `HEAD:${rel}`], { allowFail: true });
-    const open = openDocs().find((doc) => doc.path === path);
-    const current = open ? [...open.editors][0].view.state.doc.toString() : await fs.read(app.target, path).then((file) => file.content, () => '');
-    openDiff({ title: `${baseName(path)} (diff)`, left: head.code === 0 ? head.stdout : '', right: current, path, leftLabel: 'HEAD', rightLabel: 'Your version' });
+    await diffRevision({ from: 'HEAD', path: rel, oldPath: status?.files.find((file) => file.path === rel)?.from ?? rel });
 };
+
+/** Asks for a branch, tag or commit; branches and tags are offered as suggestions. */
+const pickRef = async (title, label = 'Branch, tag or commit') => {
+    const names = (await git(['for-each-ref', '--format=%(refname:short)', 'refs/heads', 'refs/remotes', 'refs/tags'], { allowFail: true })).stdout.split('\n').filter(Boolean);
+    return modal(title, (close) => {
+        const input = el('input.in', { list: 'git-refs', 'aria-label': label, autofocus: true, spellcheck: 'false' });
+        return el('form.modal-body', { onsubmit: (event) => { event.preventDefault(); close(input.value.trim()); } },
+            el('label.field', {}, el('span', {}, label), input), el('datalist', { id: 'git-refs' }, names.map((name) => el('option', { value: name }))),
+            el('div.actions', {}, el('button.btn', { type: 'button', onclick: () => close(undefined) }, 'Cancel'), el('button.btn.pri', { type: 'submit' }, 'OK')));
+    });
+};
+
+const compareWithRevision = async (path) => {
+    if (!repo) return toast('This project is not a Git repository.', 'error');
+    const ref = await pickRef('Compare with branch or revision');
+    if (!ref) return;
+    if (ref.startsWith('-') || (await git(['rev-parse', '-q', '--verify', `${ref}^{commit}`], { allowFail: true })).code !== 0) return toast(`Unknown revision: ${ref}`, 'error');
+    await diffRevision({ from: ref, path: relative(path) });
+};
+
+const compareWithClipboard = async (path) => {
+    let text = await Promise.resolve(navigator.clipboard?.readText()).catch(() => undefined);
+    // Webviews may refuse clipboard reads; pasting by hand always works.
+    if (typeof text !== 'string') text = await askText('Compare with clipboard', { label: 'Paste the text to compare', multiline: true });
+    if (text === undefined) return;
+    openDiff({ title: `${baseName(path)} ↔ clipboard`, left: text, right: await workingText(path), path, leftLabel: 'Clipboard', rightLabel: 'Your version', editable: true });
+};
+
+const compareFiles = async ([first, second]) => openDiff({ title: `${baseName(first)} ↔ ${baseName(second)}`, left: await workingText(first), right: await workingText(second),
+    path: second, leftLabel: relative(first), rightLabel: relative(second), editable: true });
+
+/** Lists the files that differ between `from` and `to` (the working tree without `to`) next to the commits; each opens its diff. */
+const compareRefs = async (from, to) => {
+    const output = await git(['diff', '--name-status', '-z', '-M', from, ...(to ? [to] : []), '--'], { allowFail: true });
+    if (output.code !== 0) return toast(output.stderr.trim(), 'error');
+    const files = parseNameStatus(output.stdout);
+    if (!to) {
+        await refreshStatus();
+        for (const { path } of status.files.filter((file) => file.state === 'untracked')) {
+            const known = files.find((file) => file.path === path);
+            if (known) known.code = 'M'; else files.push({ code: 'A', path });
+        }
+    }
+    await showLog({ range: `${from}...${to ?? 'HEAD'}` });
+    logView.querySelector('.log-title').textContent = `Compare ${from} with ${to ?? 'working tree'}`;
+    logView.querySelector('.log-details').replaceChildren(
+        el('div.commit-meta', {}, files.length ? `Changed files: ${files.length}, ${from} → ${to ?? 'working tree'}` : 'No differences.'),
+        fileList(files, (file) => {
+            // On a phone the bottom panel would cover the diff.
+            if (isMobile()) document.querySelector('[data-panel-close]')?.click();
+            diffRevision({ from, to, path: file.path, oldPath: file.from });
+        }));
+};
+
+const fileList = (files, open) => el('ul.commit-files', {}, files.map((file) => el('li', {}, el('button.change-name', { type: 'button',
+    dataset: { git: file.code === 'A' ? 'added' : file.code === 'D' ? 'deleted' : 'modified' }, onclick: () => open(file) },
+el('span.code', {}, file.code), ` ${file.path}`))));
 
 export const rollback = async (files) => {
     const names = files.map((file) => file.path);
@@ -322,27 +399,32 @@ const unstash = async () => {
 
 // ---- Branches -------------------------------------------------------------------------------
 
-/** Checkout; if local changes block it, offer JetBrains' smart checkout (stash, checkout, unstash). */
+/** Checkout; if local changes block it, offer JetBrains' smart checkout (stash, checkout, unstash). True when the checkout happened. */
 const checkout = async (args) => {
     await saveAll();
     const result = await busy('Checkout', () => git(['checkout', ...args], { allowFail: true }));
-    if (!result) return;
+    if (!result) return false;
     if (result.code !== 0) {
         if (/would be overwritten|commit your changes or stash/.test(result.stderr) &&
             await confirmAction('Smart checkout', 'Local changes would be overwritten. Stash them, check out, and restore them?', 'Smart checkout')) {
-            await busy('Smart checkout', async () => {
+            const done = await busy('Smart checkout', async () => {
                 await git(['stash', 'push', '-u', '-m', 'CodeNow smart checkout']);
-                await git(['checkout', ...args]);
-                await git([...mergeConfig, 'stash', 'pop'], { allowFail: true });
+                const switched = await git(['checkout', ...args], { allowFail: true });
+                // Restored also when the checkout still fails, so the changes never stay hidden in the stash.
+                const popped = await git([...mergeConfig, 'stash', 'pop'], { allowFail: true });
+                if (switched.code !== 0) toast(switched.stderr.trim(), 'error');
+                if (popped.code !== 0 && !/CONFLICT/.test(popped.stdout + popped.stderr)) toast(`Local changes are kept in the stash: ${popped.stderr.trim()}`, 'error');
+                return switched.code === 0;
             });
             await afterMerge('Smart checkout');
-            return;
+            return Boolean(done);
         }
         toast(result.stderr.trim(), 'error');
     }
     await reloadAll(true);
     emit('files-changed-external');
     refreshStatus();
+    return result.code === 0;
 };
 
 const mergeLike = async (label, args) => {
@@ -354,60 +436,107 @@ const mergeLike = async (label, args) => {
     await afterMerge(label);
 };
 
+const pull = (method, remote, branch) => mergeLike('Pull', ['pull', '--autostash', '--no-edit', method === 'rebase' ? '--rebase' : '--no-rebase', remote, branch]);
+const splitRemote = (name) => [name.slice(0, name.indexOf('/')), name.slice(name.indexOf('/') + 1)];
+
+const newTag = async (at) => {
+    const name = (await askText('New tag', { label: at ? `Tag name (at ${at.slice(0, 8)})` : 'Tag name (at HEAD)' }))?.trim();
+    if (!name) return;
+    if (await busy('Tag', () => git(['tag', '--', name, ...(at ? [at] : [])]))) toast(`Tag ${name} created.`);
+    showLog();
+};
+
+const setUpstream = async (branch) => {
+    const upstream = await pickRef(`Tracked branch of ${branch}`, 'Remote branch (empty to stop tracking)');
+    if (upstream === undefined) return;
+    await busy('Tracked branch', () => git(['branch', upstream ? `--set-upstream-to=${upstream}` : '--unset-upstream', branch]));
+    refreshStatus();
+};
+
+/** The JetBrains branch menu of one ref. */
+const branchActions = (ref, refs) => {
+    const current = status?.detached ? 'HEAD' : status?.branch;
+    const isCurrent = !ref.remote && ref.name === current;
+    const other = !isCurrent;
+    const [remote, remoteBranch] = ref.remote ? splitRemote(ref.name) : ref.upstream ? splitRemote(ref.upstream) : [];
+    // A remote branch checks out as its local branch, created when there is none.
+    const switchTo = () => (!ref.remote ? checkout([ref.name]) : refs.some((item) => !item.remote && item.name === remoteBranch) ? checkout([remoteBranch]) : checkout(['--track', ref.name]));
+    return [
+        other && { label: 'Checkout', run: switchTo },
+        { label: `New branch from ${ref.name}…`, run: () => newBranch(ref.name) },
+        other && { label: `Checkout and rebase onto ${current}`, run: async () => { if (await switchTo()) await mergeLike('Rebase', ['rebase', '--autostash', current]); } },
+        '-',
+        other && { label: 'Compare with current', run: () => compareRefs(current, ref.name) },
+        { label: 'Show diff with working tree', run: () => compareRefs(ref.name) },
+        '-',
+        other && { label: `Merge into ${current}`, run: () => mergeLike('Merge', ['merge', '--no-edit', '--autostash', ref.name]) },
+        other && { label: `Rebase ${current} onto ${ref.name}`, run: () => mergeLike('Rebase', ['rebase', '--autostash', ref.name]) },
+        ref.remote && { label: `Pull into ${current} using merge`, run: () => pull('merge', remote, remoteBranch) },
+        ref.remote && { label: `Pull into ${current} using rebase`, run: () => pull('rebase', remote, remoteBranch) },
+        isCurrent && ref.upstream && { label: 'Update…', run: updateProject },
+        isCurrent && ref.upstream && { label: `Pull ${ref.upstream} using merge`, run: () => pull('merge', remote, remoteBranch) },
+        isCurrent && ref.upstream && { label: `Pull ${ref.upstream} using rebase`, run: () => pull('rebase', remote, remoteBranch) },
+        // Without a checkout only a fast-forward is possible; git refuses anything else.
+        !ref.remote && other && ref.upstream && { label: 'Update', run: () => busy('Update', () => git(['fetch', remote, `${remoteBranch}:${ref.name}`])).then(refreshStatus) },
+        !ref.remote && { label: 'Push…', run: () => (isCurrent ? pushDialog() : busy('Push', async () => {
+            const [first] = (await git(['remote'])).stdout.split('\n');
+            await git(ref.upstream ? ['push', remote, `${ref.name}:${remoteBranch}`] : ['push', '-u', first || 'origin', ref.name]);
+            toast(`Pushed ${ref.name}.`);
+        }).then(refreshStatus)) },
+        !ref.remote && { label: `Tracked branch: ${ref.upstream || 'none'}…`, run: () => setUpstream(ref.name) },
+        '-',
+        !ref.remote && { label: 'Rename…', run: async () => {
+            const name = await askText('Rename branch', { value: ref.name });
+            if (name && name !== ref.name) { await busy('Rename', () => git(['branch', '-m', ref.name, name])); refreshStatus(); }
+        } },
+        !ref.remote && other && { label: 'Delete', run: async () => {
+            if (!(await confirmAction('Delete branch', `Delete ${ref.name}?`, 'Delete', true))) return;
+            const result = await git(['branch', '-d', ref.name], { allowFail: true });
+            if (result.code !== 0 && await confirmAction('Branch not merged', `${ref.name} is not fully merged. Delete anyway?`, 'Force delete', true)) await busy('Delete', () => git(['branch', '-D', ref.name]));
+            refreshStatus();
+        } },
+        ref.remote && { label: 'Delete remote branch', run: async () => {
+            if (await confirmAction('Delete remote branch', `Delete ${remoteBranch} on ${remote}?`, 'Delete', true)) { await busy('Delete', () => git(['push', remote, '--delete', remoteBranch])); refreshStatus(); }
+        } },
+    ].filter(Boolean);
+};
+
 export const branchesPopup = async () => {
     if (!repo) return;
-    const output = (await git(['for-each-ref', '--sort=-committerdate', '--format=%(refname)%1f%(refname:short)%1f%(upstream:short)%1f%(upstream:track)', 'refs/heads', 'refs/remotes'])).stdout;
-    const refs = output.split('\n').filter(Boolean).map((line) => {
-        const [ref, name, upstream, track] = line.split('\x1f');
-        return { remote: ref.startsWith('refs/remotes/'), name, upstream, track };
-    }).filter((ref) => !ref.name.endsWith('/HEAD') && ref.name !== ref.name.split('/')[0]);
+    await refreshStatus();
+    const refs = parseRefs((await git(['for-each-ref', '--sort=-committerdate', '--format=%(refname)%1f%(refname:short)%1f%(upstream:short)%1f%(upstream:track)', 'refs/heads', 'refs/remotes'])).stdout);
+    const reflog = parseRecent((await git(['reflog', '-n', '300', '--format=%gs'], { allowFail: true })).stdout);
     const current = status?.branch;
+    const recent = [current, ...reflog.filter((name) => name !== current)].map((name) => refs.find((ref) => !ref.remote && ref.name === name)).filter(Boolean).slice(0, 5);
     await modal('Git branches', (close) => {
         const filter = el('input.in', { type: 'search', placeholder: 'Filter branches', 'aria-label': 'Filter branches', autofocus: true });
         const list = el('div.branch-list');
-        const actionsFor = (ref) => ref.remote ? [
-            { label: 'Checkout', run: () => checkout(['--track', ref.name]) },
-            { label: 'New branch from here…', run: () => newBranch(ref.name) },
-            { label: `Merge into ${current}`, run: () => mergeLike('Merge', ['merge', '--no-edit', ref.name]) },
-            { label: `Rebase ${current} onto ${ref.name}`, run: () => mergeLike('Rebase', ['rebase', ref.name]) },
-            { label: 'Compare with current', run: () => showLog({ range: `${current}...${ref.name}` }) },
-            { label: 'Delete remote branch', run: async () => {
-                const [remote, ...rest] = ref.name.split('/');
-                if (await confirmAction('Delete remote branch', `Delete ${ref.name} on ${remote}?`, 'Delete', true)) { await busy('Delete', () => git(['push', remote, '--delete', rest.join('/')])); refreshStatus(); }
-            } },
-        ] : [
-            ref.name === current ? null : { label: 'Checkout', run: () => checkout([ref.name]) },
-            { label: 'New branch from here…', run: () => newBranch(ref.name) },
-            ref.name === current ? null : { label: `Checkout and rebase onto ${current}`, run: async () => { await checkout([ref.name]); await mergeLike('Rebase', ['rebase', current]); } },
-            ref.name === current ? null : { label: 'Compare with current', run: () => showLog({ range: `${current}...${ref.name}` }) },
-            ref.name === current ? null : { label: `Merge into ${current}`, run: () => mergeLike('Merge', ['merge', '--no-edit', ref.name]) },
-            ref.name === current ? null : { label: `Rebase ${current} onto ${ref.name}`, run: () => mergeLike('Rebase', ['rebase', ref.name]) },
-            { label: 'Push…', run: () => (ref.name === current ? pushDialog() : busy('Push', () => git(['push', '-u', 'origin', ref.name])).then(refreshStatus)) },
-            { label: 'Rename…', run: async () => {
-                const name = await askText('Rename branch', { value: ref.name });
-                if (name && name !== ref.name) { await busy('Rename', () => git(['branch', '-m', ref.name, name])); refreshStatus(); }
-            } },
-            ref.name === current ? null : { label: 'Delete', run: async () => {
-                if (!(await confirmAction('Delete branch', `Delete ${ref.name}?`, 'Delete', true))) return;
-                const result = await git(['branch', '-d', ref.name], { allowFail: true });
-                if (result.code !== 0 && await confirmAction('Branch not merged', `${ref.name} is not fully merged. Delete anyway?`, 'Force delete', true)) await git(['branch', '-D', ref.name]);
-                refreshStatus();
-            } },
-        ];
+        const open = (event, ref) => {
+            const button = event.currentTarget;
+            showMenu(event, branchActions(ref, refs).map((action) => (action === '-' ? action : { ...action, run: () => { close(); action.run(); } })), button);
+            // A modal dialog makes the rest of the page inert, so the menu has to live inside it.
+            const menu = button.ownerDocument.querySelector('body > .menu');
+            if (menu) { button.closest('dialog').append(menu); menu.querySelector('button')?.focus(); }
+        };
         const draw = () => {
             const query = filter.value.toLowerCase();
-            const section = (title, items) => items.length ? [el('h3', {}, title), ...items.map((ref) => el('button.branch', { type: 'button', 'aria-current': ref.name === current ? 'true' : null,
-                onclick: (event) => showMenu(event, actionsFor(ref).filter(Boolean).map((action) => ({ ...action, run: () => { close(); action.run(); } })), event.currentTarget) },
-            icon(ref.remote ? 'globe' : 'git-branch'), el('span', {}, ref.name), el('span.muted', {}, ref.track || '')))] : [];
-            const visible = refs.filter((ref) => ref.name.toLowerCase().includes(query));
-            list.replaceChildren(...section('Local', visible.filter((ref) => !ref.remote)), ...section('Remote', visible.filter((ref) => ref.remote)));
+            const match = (ref) => ref.name.toLowerCase().includes(query);
+            const section = (title, items) => items.length ? [el('h3', {}, title), ...items.map((ref) => el('button.branch', { type: 'button', 'aria-current': !ref.remote && ref.name === current ? 'true' : null,
+                onclick: (event) => open(event, ref) },
+            icon(ref.remote ? 'globe' : 'git-branch'), el('span', {}, ref.name), el('span.muted', {}, [ref.upstream && `→ ${ref.upstream}`, ref.track].filter(Boolean).join(' '))))] : [];
+            list.replaceChildren(...section('Recent', recent.filter(match)), ...section('Local', refs.filter((ref) => !ref.remote && !recent.includes(ref) && match(ref))),
+                ...section('Remote', refs.filter((ref) => ref.remote && match(ref))));
         };
         filter.addEventListener('input', draw);
         draw();
+        const top = (label, run) => el('button.btn', { type: 'button', onclick: () => { close(); run(); } }, label);
         return el('div.modal-body', {}, el('div.actions.start', {},
-            el('button.btn', { type: 'button', onclick: () => { close(); newBranch(); } }, '+ New branch…'),
-            el('button.btn', { type: 'button', onclick: async () => { close(); const rev = await askText('Checkout tag or revision', { label: 'Tag, branch or commit' }); if (rev) checkout([rev]); } }, 'Checkout tag or revision…'),
-            el('button.btn', { type: 'button', onclick: () => { close(); fetchAll(); } }, 'Fetch')), filter, list);
+            top('+ New branch…', () => newBranch()),
+            top('Checkout tag or revision…', async () => { const rev = await pickRef('Checkout tag or revision'); if (rev) checkout([rev]); }),
+            top('New tag…', () => newTag()),
+            top('Update project', updateProject),
+            top('Push…', pushDialog),
+            top('Fetch', () => fetchAll())), filter, list);
     });
 };
 
@@ -547,27 +676,21 @@ export const showLog = async (filter = logFilter) => {
 const showCommit = async (commit) => {
     const details = logView.querySelector('.log-details');
     const parent = commit.parents[0];
-    const changed = (await git(['show', '--format=', '--name-status', '-M', commit.hash], { allowFail: true })).stdout.split('\n').filter(Boolean).map((line) => line.split('\t'));
+    const changed = parseNameStatus((await git(['show', '--format=', '--name-status', '-z', '-M', commit.hash], { allowFail: true })).stdout.replace(/^\n+/, ''));
     const body = (await git(['show', '-s', '--format=%B', commit.hash], { allowFail: true })).stdout.trim();
     details.replaceChildren(el('div.commit-meta', {}, el('code', {}, commit.hash.slice(0, 10)), ` ${commit.author} <${commit.email}> · ${new Date(commit.time).toLocaleString()}`),
         el('pre.commit-body', {}, body),
-        el('ul.commit-files', {}, changed.map(([code, ...paths]) => {
-            const path = paths.at(-1);
-            return el('li', {}, el('button.change-name', { type: 'button', dataset: { git: code[0] === 'A' ? 'added' : code[0] === 'D' ? 'deleted' : 'modified' },
-                onclick: async () => {
-                    const before = parent ? await git(['show', `${parent}:${paths[0]}`], { allowFail: true }) : { code: 1 };
-                    const after = await git(['show', `${commit.hash}:${path}`], { allowFail: true });
-                    openDiff({ title: `${baseName(path)} @ ${commit.hash.slice(0, 7)}`, left: before.code === 0 ? before.stdout : '', right: after.code === 0 ? after.stdout : '', path: join(app.root, path),
-                        leftLabel: parent ? parent.slice(0, 8) : 'empty', rightLabel: commit.hash.slice(0, 8) });
-                } }, el('span.code', {}, code[0]), ` ${path}`));
-        })));
+        fileList(changed, async (file) => {
+            openDiff({ title: `${baseName(file.path)} @ ${commit.hash.slice(0, 7)}`, left: parent ? await textAt(parent, file.from ?? file.path) : '', right: await textAt(commit.hash, file.path),
+                path: join(app.root, file.path), leftLabel: parent ? parent.slice(0, 8) : 'empty', rightLabel: commit.hash.slice(0, 8) });
+        }));
 };
 
 const commitMenu = (commit) => [
     { label: 'Copy revision number', run: () => navigator.clipboard?.writeText(commit.hash) },
     { label: 'Checkout revision', run: () => checkout([commit.hash]) },
     { label: 'New branch…', run: () => newBranch(commit.hash) },
-    { label: 'New tag…', run: async () => { const name = await askText('New tag', { label: 'Tag name' }); if (name) { await busy('Tag', () => git(['tag', name, commit.hash])); showLog(); } } },
+    { label: 'New tag…', run: () => newTag(commit.hash) },
     '-',
     { label: 'Cherry-pick', run: () => mergeLike('Cherry-pick', ['cherry-pick', commit.hash]) },
     { label: 'Revert commit', run: () => mergeLike('Revert', ['revert', '--no-edit', commit.hash]) },
@@ -587,6 +710,11 @@ export const mountGit = (container, logContainer, branchButton) => {
     view = container;
     statusButton = branchButton;
     branchButton.addEventListener('click', branchesPopup);
+    branchWidget = document.querySelector('[data-branch-widget]');
+    branchWidget?.addEventListener('click', branchesPopup);
+    on('compare-files', compareFiles);
+    on('file-compare', compareWithRevision);
+    on('file-clipboard', compareWithClipboard);
     container.append(el('div.view-head', {}, el('h2', {}, 'Commit'),
         iconButton('refresh-cw', 'Refresh', refreshStatus),
         iconButton('arrow-down', 'Update project (Ctrl+T)', updateProject),

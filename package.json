@@ -7,9 +7,11 @@
     "build": "vite build",
     "dev": "vite",
     "tauri": "tauri",
-    "test": "node --test \"src/*.test.js\""
+    "test": "node --test \"src/*.test.js\" \"packages/*/src/*.test.js\""
   },
   "dependencies": {
+    "@alijvhr/ide-editor": "file:packages/editor",
+    "@alijvhr/ide-terminal": "file:packages/terminal",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-cpp": "^6.0.3",

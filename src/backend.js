@@ -38,7 +38,7 @@ export const ssh = {
 
 export const terminal = {
     start: async (target, cwd, id, cols, rows, onEvent) => {
-        if (!native) return mockInvoke('term_start', { onEvent });
+        if (!native) return mockInvoke('term_start', { id, onEvent });
         api ??= await import('@tauri-apps/api/core');
         const events = new api.Channel();
         events.onmessage = onEvent;

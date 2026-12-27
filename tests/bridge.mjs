@@ -25,6 +25,8 @@ const handlers = {
     run_command: ({ cwd, args, input }) => new Promise((resolve) => {
         const child = execFile(args[0], args.slice(1), { cwd, env: { ...process.env, GIT_TERMINAL_PROMPT: '0' }, maxBuffer: 16 << 20 }, (error, stdout, stderr) =>
             resolve({ code: error ? (typeof error.code === 'number' ? error.code : 127) : 0, stdout, stderr }));
+        // git may exit before its stdin is written; without a listener that EPIPE kills the test server.
+        child.stdin.on('error', () => {});
         child.stdin.end(input ?? '');
     }),
 };

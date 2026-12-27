@@ -3,8 +3,13 @@ const files = new Map(Object.entries({
     '/demo/README.md': '# Demo\n\nA sample project for **CodeNow**.\n',
     '/demo/src/main.js': "import { greet } from './util.js';\n\nconst name = 'world';\nconsole.log(greet(name));\n",
     '/demo/src/util.js': 'export function greet(name) {\n    return `Hello, ${name}!`;\n}\n',
+    '/demo/src/user-service.js': '/**\n * Keeps the known users.\n * @param {Map<string, number>} $seed starting ids\n * @returns {UserService}\n */\nexport class UserService {\n    findUser(id, fallback = null) {\n        return fallback ?? id;\n    }\n}\n',
+    '/demo/lang/en/messages.php': "<?php\n\nreturn [\n    'welcome' => 'Welcome, friend',\n];\n",
+    '/demo/lang/fa/messages.php': "<?php\n\nreturn [\n    'welcome' => 'خوش آمدید',\n];\n",
+    '/demo/src/page.php': "<?php\n\nclass Page\n{\n    public function title($user)\n    {\n        return __('messages.welcome') . $user;\n    }\n}\n",
     '/demo/app.py': 'def main():\n    print("hi")\n\nif __name__ == "__main__":\n    main()\n',
     '/demo/style.css': 'body {\n    margin: 0;\n}\n',
+    '/demo/deploy.sh': '#!/bin/sh\nrelease() {\n    echo "release ((v1)"\n    for f in $(ls dist); do\n        cp "$f" /srv\n    done\n}\n\nif [ -n "$1" ]; then\n    release\nfi\n',
 }));
 const encoder = new TextEncoder();
 const hash = async (text) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(text)))]
@@ -24,6 +29,8 @@ const bridged = async (command, args) => {
     if (!ok) throw error;
     return command === 'fs_bytes' ? new Uint8Array(result).buffer : result;
 };
+
+const terminals = new Map();
 
 export const mockInvoke = async (command, args) => {
     if (import.meta.env.CODENOW_BRIDGE && (command.startsWith('fs_') || command === 'run_command')) return bridged(command, args);
@@ -84,8 +91,17 @@ export const mockInvoke = async (command, args) => {
             return { code: 127, stdout: '', stderr: `${program}: not available in the browser preview` };
         }
         case 'ssh_fingerprint': return 'SHA256:mock';
+        // No shell in a browser: input is echoed, control characters in caret notation.
         case 'term_start':
+            terminals.set(args.id, args.onEvent);
             setTimeout(() => args.onEvent({ kind: 'output', data: btoa('Terminals need the CodeNow app.\r\n') }), 0);
+            return null;
+        case 'term_input':
+            if (args.input.kind === 'text') terminals.get(args.id)?.({ kind: 'output', data: btoa(String.fromCharCode(...new TextEncoder().encode(
+                args.input.data.replace(/\r/g, '\r\n').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f]/g, (char) => `^${String.fromCharCode(char.charCodeAt(0) + 64)}`)))) });
+            return null;
+        case 'term_close':
+            terminals.delete(args.id);
             return null;
         default: return null;
     }

@@ -8,10 +8,25 @@
 | `src-tauri/src/fsops.rs` | File and process operations on a target (`local` or `ssh`): list, read (UTF-8, ≤10 MiB), bytes (≤50 MiB), atomic write through a temp file with an optional SHA-256 check that the file did not change since it was read (on SSH the check and the `mv` run in one remote shell), create, rename, delete, and `run` (a program with arguments, no shell; on SSH the arguments are single-quoted). |
 | `src-tauri/src/terminal.rs` | Terminals: an SSH PTY channel, or a local PTY (`portable-pty`, desktop only). Output is sent base64-encoded over a Tauri channel. |
 | `src/backend.js` | The one call surface for the UI; `src/mock-backend.js` replaces it in a plain browser (in-memory demo files) and, when `CODENOW_BRIDGE=1`, forwards file and command calls to `tests/bridge.mjs` so browser tests use real files and git. |
-| `src/editor.js`, `keymap.js`, `languages.js` | CodeMirror 6 editor: compartments for settings, the JetBrains keymap, lazily loaded languages with keyword/snippet/buffer-word completion, inline conflict actions. |
-| `src/workbench.js` | Documents, tabs, the split-pane layout tree, saving, previews, diff tabs (`@codemirror/merge`), recent files, navigation history, per-project session restore. |
+| `packages/editor` (submodule `alijvhr/ide-editor`) | The shared CodeMirror 6 editor, also used by ControlNow: settings through `config()`, languages, JetBrains keymap, Ctrl+W selection growth, doc blocks, rainbow brackets, folding, bookmarks, parameter hints and completion, go to definition, pure helpers for symbols, code path, usages/rename and translation keys. |
+| `packages/terminal` (submodule `alijvhr/ide-terminal`) | The shared xterm.js terminal tabs, also used by ControlNow: tab strip and `+` menu, tools, phone key row with sticky modifiers, touch selection, snippets, theme from `--term*` tokens. The host gives each tab its transport. |
+| `src/editor.js`, `keymap.js`, `languages.js` | CodeNow's wrapper over the editor package (settings, inline conflict actions, symbol and definition callbacks) and re-exports. |
+| `src/workbench.js`, `windows.js`, `diff-view.js` | Documents, tabs (with untitled files), the split-pane layout tree, saving, previews, recent files, navigation history, per-project session restore; detached windows; diff tabs (`@codemirror/merge`). |
+| `src/project-symbols.js`, `breadcrumbs.js`, `rename.js`, `i18n.js`, `bookmarks.js` | Project symbol index, status-bar code path, rename refactoring, translation-key lookup, bookmark list and storage. |
 | `src/git.js`, `git-parse.js`, `merge-resolve.js` | Git UI over `git` commands; pure parsers; the conflict resolver. |
-| `src/explorer.js`, `find.js`, `palette.js`, `project-files.js`, `terminal-panel.js`, `projects.js`, `vault.js`, `main.js` | Tool windows, Search Everywhere, projects and connections, the shell. |
+| `src/explorer.js`, `find.js`, `palette.js`, `project-files.js`, `terminal-panel.js`, `projects.js`, `vault.js`, `main.js` | Tool windows, Search Everywhere, projects and connections, the terminal adapter, the shell (toolbar, actions, phone key row and gestures). |
+
+## Shared packages
+
+The editor and terminal are git submodules in `packages/`, tracking `dev` here and `1.x` in ControlNow, and npm `file:` dependencies (`@alijvhr/ide-editor`, `@alijvhr/ide-terminal`). Their CodeMirror and xterm dependencies are peer dependencies installed by the app. A package change is committed and pushed in the submodule, then the pointer is committed here; ControlNow moves its pointer when `1.x` advances. CI checks out with `submodules: true`.
+
+## Windows
+
+A detached window is a same-origin `about:blank` popup (`window.open`), so it shares the main window's JavaScript state: the live DOM of a pane or tool window moves into it, CodeMirror views are re-rooted with `setRoot`, and closing the window moves the content back. `windows.js` mirrors the main document's stylesheets (including those Vite adds later) and `<html>` attributes, attaches the global shortcut listeners to every window, and tracks the active document so dialogs, menus and Search Everywhere open where the user is. In the desktop app the main window allows new windows only for `about:blank` (`onNewWindow: allowTauriWindow`); popups get no capabilities, and `core:window:allow-destroy` lets the main window close them. Phones have no detach buttons. Detached code windows reopen as panes on the next start.
+
+## Code intelligence without language servers
+
+The project symbol index is one `git grep -n --column -I --untracked -E` run with a definition pattern for the bundled languages (classes, interfaces, traits, enums, structs, types, functions, methods, constants), or a scan of at most 5000 files without Git; it is rebuilt after saves and file changes. It feeds Search Everywhere, completion, parameter hints and go to definition (current file first). Rename finds whole-word usages (`git grep -w`) in files of the same language, skips strings and comments in open files by their syntax tree, and keeps local variables inside their function; unopened files are written only if unchanged since the preview. Translation keys are resolved by reading the project's language files (Laravel PHP arrays and JSON, JS locale JSON, Symfony YAML/XLIFF).
 
 ## Remote projects without a server agent
 
@@ -35,9 +50,10 @@ The release profile uses `opt-level = "s"`, LTO, one codegen unit, `panic = "abo
 
 ## Tests
 
-- `npm test`: resolver, git parsers, fuzzy matching and search patterns, settings.
+- `npm test`: resolver, git parsers, fuzzy matching and search patterns, settings, and the packages' tests (symbols and their grep pattern, doc blocks, hints, selection growth, folding, rename, code path, translation keys; terminal input, touch selection, snippets).
 - `cargo test --manifest-path src-tauri/Cargo.toml`: path checks and quoting, local atomic write with the changed-file check, local `run`.
 - Browser UI against the demo project: `npx vite` and `node tests/ui.browser.mjs http://localhost:5173 [screenshot dir]` (open folder, edit, JetBrains keys, completion, save, Search Everywhere, split panes, Find in Files, Markdown preview, settings, session restore, phone layout and key row).
-- Browser Git against real repositories: `CODENOW_BRIDGE=1 npx vite --port 5174` and `node tests/git.browser.mjs` (commit, update project with an auto-resolved conflict, Accept Yours and continue, push, log graph, new branch).
+- Browser checks of the newer parts, each against `npx vite` and run as `node tests/<name>.browser.mjs <url>`: `editor` (symbols in Search Everywhere, Ctrl+click, doc blocks, Ctrl+W, parameter info, symbol completion, code path, translation keys, rename), `windows` (detach a tab and a tool window, tabs in a window, untitled files, toolbar, phone button and gesture), `terminal` (tabs, `+` menu, font size, paste, snippets, detached panel, phone key row with Ctrl), `themes` (bookmarks, rainbow brackets, every theme, folding).
+- Browser Git against real repositories: `CODENOW_BRIDGE=1 npx vite --port 5174` and `node tests/git.browser.mjs` (commit, update project with an auto-resolved conflict, Accept Yours and continue, push, log graph, new branch, branch widget, compare branches, smart checkout, merge and pull, diff navigation and editing, compare two files and with the clipboard).
 
 The browser checks use Playwright from `PLAYWRIGHT` (default `/usr/lib/node_modules/playwright`) and Chrome from `CHROME` (default `/opt/google/chrome/chrome`).

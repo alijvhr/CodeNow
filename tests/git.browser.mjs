@@ -112,6 +112,113 @@ try {
         await page.keyboard.press('Enter');
         await page.locator('[data-status-branch]', { hasText: 'feature/x' }).waitFor();
     });
+    const widget = page.locator('[data-branch-widget]');
+    const branchMenu = async (branch, item) => {
+        await widget.click();
+        await page.locator('dialog .branch', { has: page.getByText(branch, { exact: true }) }).click();
+        await page.locator('dialog .menu').getByRole('menuitem', { name: item, exact: true }).click();
+    };
+    const closeTabs = async () => {
+        while (await page.locator('.tab').count()) await page.locator('.tab button').first().click();
+    };
+    const lines = (changes = {}) => Array.from({ length: 40 }, (_, index) => changes[index + 1] ?? `line ${index + 1}`).join('\n') + '\n';
+
+    await step('the branch widget opens the popup with local branches', async () => {
+        await closeTabs();
+        writeFileSync(path.join(mine, 'long.txt'), lines());
+        git(mine, 'add', 'long.txt');
+        git(mine, 'commit', '-qm', 'long');
+        git(mine, 'checkout', '-q', '-b', 'side');
+        writeFileSync(path.join(mine, 'long.txt'), lines({ 2: 'SIDE 2', 30: 'SIDE 30' }));
+        writeFileSync(path.join(mine, 'side.txt'), 'side\n');
+        git(mine, 'add', '.');
+        git(mine, 'commit', '-qm', 'side work');
+        git(mine, 'checkout', '-q', 'feature/x');
+        await widget.click();
+        for (const name of ['feature/x', 'side', 'main', 'origin/main']) await page.locator('dialog .branch', { has: page.getByText(name, { exact: true }) }).waitFor();
+        await page.keyboard.press('Escape');
+        assert.match(await widget.innerText(), /feature\/x/);
+    });
+    await step('compare with current lists the files and opens a diff', async () => {
+        await branchMenu('side', 'Compare with current');
+        await page.locator('.log-details .change-name', { hasText: 'side.txt' }).waitFor();
+        await page.locator('.log-details .change-name', { hasText: 'long.txt' }).click();
+        await page.locator('.diff-body', { hasText: 'SIDE 2' }).waitFor();
+    });
+    await step('next/previous difference, unified and collapse toggles', async () => {
+        const count = page.locator('.diff-count');
+        assert.equal(await count.innerText(), '2 differences');
+        await page.keyboard.press('F7');
+        assert.equal(await count.innerText(), '2 of 2 differences');
+        await page.keyboard.press('Shift+F7');
+        assert.equal(await count.innerText(), '1 of 2 differences');
+        assert.equal(await page.locator('.cm-mergeView').count(), 1);
+        await page.getByRole('button', { name: 'Unified' }).click();
+        assert.equal(await page.locator('.cm-mergeView').count(), 0);
+        await page.locator('.diff-body .cm-deletedChunk').first().waitFor();
+        assert.ok(await page.locator('.cm-collapsedLines').count() > 0);
+        await page.getByRole('button', { name: 'Collapse unchanged' }).click();
+        assert.equal(await page.locator('.cm-collapsedLines').count(), 0);
+        await page.getByRole('button', { name: 'Collapse unchanged' }).click();
+        await page.getByRole('button', { name: 'Unified' }).click();
+        await closeTabs();
+    });
+    await step('editing "Your version" saves the file', async () => {
+        await branchMenu('side', 'Show diff with working tree');
+        await page.locator('.log-details .commit-meta', { hasText: 'working tree' }).waitFor();
+        await page.locator('.log-details .change-name', { hasText: 'long.txt' }).click();
+        const mineSide = page.locator('.cm-merge-b .cm-content');
+        await mineSide.locator('.cm-line', { hasText: 'line 2' }).first().click();
+        await page.keyboard.press('End');
+        await page.keyboard.type(' edited');
+        await page.locator('.tab .dirty').waitFor();
+        await page.keyboard.press('Control+s');
+        await page.locator('.tab .dirty').waitFor({ state: 'detached' });
+        assert.match(readFileSync(path.join(mine, 'long.txt'), 'utf8'), /^line 1\nline 2 edited\n/);
+        await closeTabs();
+    });
+    await step('smart checkout keeps local changes', async () => {
+        await branchMenu('side', 'Checkout');
+        await page.locator('dialog').getByRole('button', { name: 'Smart checkout' }).click();
+        await widget.filter({ hasText: 'side' }).waitFor();
+        // The local edit on line 2 clashes with SIDE 2, so it comes back as a conflict to resolve.
+        await page.locator('dialog .pick-list li', { hasText: 'long.txt' }).waitFor();
+        await page.getByRole('button', { name: 'Accept Theirs' }).click();
+        await page.locator('dialog[open]').waitFor({ state: 'detached' });
+        await page.waitForTimeout(500);
+        assert.match(readFileSync(path.join(mine, 'long.txt'), 'utf8'), /line 2 edited/);
+        git(mine, 'checkout', '-q', 'HEAD', '--', 'long.txt');
+        git(mine, 'stash', 'clear');
+    });
+    await step('merge into current and pull a remote branch using rebase', async () => {
+        await branchMenu('feature/x', 'Checkout');
+        await widget.filter({ hasText: 'feature/x' }).waitFor();
+        await branchMenu('side', 'Merge into feature/x');
+        await page.locator('.toast', { hasText: 'Merge: done.' }).waitFor();
+        assert.equal(readFileSync(path.join(mine, 'side.txt'), 'utf8'), 'side\n');
+        git(theirs, 'pull', '-q', '--no-rebase', 'origin', 'main');
+        writeFileSync(path.join(theirs, 'pulled.txt'), 'pulled\n');
+        git(theirs, 'add', '.');
+        git(theirs, 'commit', '-qm', 'theirs: pulled');
+        git(theirs, 'push', '-q', 'origin', 'HEAD:main');
+        await branchMenu('origin/main', 'Pull into feature/x using rebase');
+        await page.locator('.toast', { hasText: 'Pull: done.' }).waitFor();
+        assert.equal(readFileSync(path.join(mine, 'pulled.txt'), 'utf8'), 'pulled\n');
+    });
+    await step('compare two files and compare with the clipboard from the tree', async () => {
+        await page.keyboard.press('Alt+1');
+        if (!await page.locator('.tree-row', { hasText: 'side.txt' }).isVisible()) await page.keyboard.press('Alt+1');
+        await page.locator('.tree-row', { hasText: 'side.txt' }).click();
+        await page.locator('.tree-row', { hasText: 'pulled.txt' }).click({ modifiers: ['Control'] });
+        await page.locator('.tree-row', { hasText: 'pulled.txt' }).click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Compare files' }).click();
+        await page.locator('.tab', { hasText: 'side.txt ↔ pulled.txt' }).waitFor();
+        await page.locator('.tree-row', { hasText: 'side.txt' }).click({ button: 'right' });
+        await page.getByRole('menuitem', { name: 'Compare with clipboard' }).click();
+        await page.locator('dialog textarea').fill('clip\n');
+        await page.locator('dialog').getByRole('button', { name: 'OK' }).click();
+        await page.locator('.tab', { hasText: 'side.txt ↔ clipboard' }).waitFor();
+    });
     assert.deepEqual(errors, []);
     console.log('Git checks passed');
 } finally {
