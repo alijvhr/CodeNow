@@ -90,7 +90,7 @@ export const mockInvoke = async (command, args) => {
             }
             return { code: 127, stdout: '', stderr: `${program}: not available in the browser preview` };
         }
-        case 'ssh_fingerprint': return 'SHA256:mock';
+        case 'ssh_fingerprint': return 'SHA256:mockmockmockmockmockmockmockmockmockmockmoc'; // the OpenSSH format the sync server accepts
         // No shell in a browser: input is echoed, control characters in caret notation.
         case 'term_start':
             terminals.set(args.id, args.onEvent);

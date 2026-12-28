@@ -12,6 +12,7 @@
   "dependencies": {
     "@alijvhr/ide-editor": "file:packages/editor",
     "@alijvhr/ide-terminal": "file:packages/terminal",
+    "@alijvhr/ssh-vault": "file:packages/vault",
     "@codemirror/autocomplete": "^6.20.4",
     "@codemirror/commands": "^6.11.2",
     "@codemirror/lang-cpp": "^6.0.3",
@@ -37,6 +38,7 @@
     "@codemirror/view": "^6.44.5",
     "@lezer/highlight": "^1.2.5",
     "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
     "@tauri-apps/plugin-opener": "^2.7.3",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.14.1",

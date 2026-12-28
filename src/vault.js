@@ -1,40 +1,30 @@
-/* Contract: SSH connections (with their secrets) encrypted at rest in IndexedDB under a non-extractable AES-GCM key, as in ControlNow. */
-let opened;
-let key;
+/* Contract: CodeNow's SSH vault, the shared @alijvhr/ssh-vault (ControlNow's profiles and named keys, encrypted in IndexedDB,
+   two-way sync with a ControlNow sync server), plus the move of connections saved before CodeNow used it. */
+import { createVault } from '@alijvhr/ssh-vault';
 
-const storage = async (mode, callback) => {
-    opened ??= new Promise((resolve, reject) => {
-        const request = indexedDB.open('codenow', 1);
-        request.onupgradeneeded = () => request.result.createObjectStore('vault');
-        request.onsuccess = () => resolve(request.result);
-        request.onerror = () => reject(request.error);
-    });
-    const database = await opened;
-    return new Promise((resolve, reject) => {
+export { resolveSshKey } from '@alijvhr/ssh-vault';
+export const vault = createVault({ database: 'codenow', channel: 'codenow-vault' });
+
+// CodeNow 1.1 kept connections as one 'connections' record in the same store, under the same key.
+const legacy = (mode, callback) => new Promise((resolve, reject) => {
+    const request = indexedDB.open('codenow', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('vault');
+    request.onerror = () => reject(request.error);
+    request.onsuccess = () => {
+        const database = request.result;
         const transaction = database.transaction('vault', mode);
-        const request = callback(transaction.objectStore('vault'));
-        transaction.oncomplete = () => resolve(request.result);
-        transaction.onabort = () => reject(transaction.error);
-    });
-};
+        const result = callback(transaction.objectStore('vault'));
+        transaction.oncomplete = () => { database.close(); resolve(result.result); };
+        transaction.onabort = () => { database.close(); reject(transaction.error); };
+    };
+});
 
-const vaultKey = () => key ??= (async () => {
-    const existing = await storage('readonly', (store) => store.get('key'));
-    if (existing) return existing;
-    const created = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
-    await storage('readwrite', (store) => store.put(created, 'key'));
-    return created;
-})();
-
-export const loadConnections = async () => {
-    const record = await storage('readonly', (store) => store.get('connections'));
-    if (!record) return [];
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: record.iv }, await vaultKey(), record.data);
-    return JSON.parse(new TextDecoder().decode(plain));
-};
-
-export const saveConnections = async (connections) => {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await vaultKey(), new TextEncoder().encode(JSON.stringify(connections)));
-    await storage('readwrite', (store) => store.put({ iv, data }, 'connections'));
+/** Moves 1.1 connections into the vault once; the old record goes only after every connection is in. */
+export const moveOldConnections = async () => {
+    const record = await legacy('readonly', (store) => store.get('connections'));
+    if (!record) return;
+    const key = await legacy('readonly', (store) => store.get('key'));
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: record.iv }, key, record.data);
+    for (const connection of JSON.parse(new TextDecoder().decode(plain))) await vault.changeProfile(connection.id, connection);
+    await legacy('readwrite', (store) => store.delete('connections'));
 };

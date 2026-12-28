@@ -95,7 +95,7 @@ fn update_platform() -> Option<&'static str> {
 }
 
 /// The Windows updater keeps the installer in `%TEMP%\CodeNow-<version>-updater-*` and exits; remove those folders once
-/// the app runs again. (On Linux the updater removes its temporary files itself; Android clears its cache in the plugin.)
+/// the app runs again. (On Linux the updater removes its temporary files itself; the Android plugin removes its download.)
 fn remove_update_leftovers(app_name: &str) {
     let Ok(entries) = std::fs::read_dir(std::env::temp_dir()) else { return };
     let prefix = format!("{app_name}-");
@@ -112,7 +112,10 @@ fn remove_update_leftovers(app_name: &str) {
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::Builder::new().open_js_links_on_click(false).build());
     #[cfg(desktop)]
-    let builder = builder.plugin(tauri_plugin_updater::Builder::new().build()).plugin(tauri_plugin_process::init());
+    let builder = builder
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_dialog::init());
     #[cfg(target_os = "android")]
     let builder = builder.plugin(tauri_plugin_apk_update::init());
     builder

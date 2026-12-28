@@ -1,0 +1,7 @@
+{
+    "identifier": "desktop-dialog",
+    "description": "Pick a project folder with the system folder dialog.",
+    "windows": ["main"],
+    "platforms": ["linux", "windows", "macOS"],
+    "permissions": ["dialog:allow-open"]
+}
