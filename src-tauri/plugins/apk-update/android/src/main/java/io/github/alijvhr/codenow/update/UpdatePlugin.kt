@@ -1,14 +1,13 @@
-// Contract: Android in-app update for CodeNow: find the latest release APK, download it into the app cache, open the
-// system installer (which checks the signing key), and clear the cache when the app starts again.
+// Contract: Android in-app update for CodeNow: find the latest release APK and hand its download to Android's download
+// manager, whose notification opens the system installer (which checks the signing key); the next start removes it.
 package io.github.alijvhr.codenow.update
 
 import android.app.Activity
-import android.content.Intent
+import android.app.DownloadManager
+import android.content.Context
 import android.net.Uri
-import android.os.Build
-import android.provider.Settings
+import android.os.Environment
 import android.webkit.WebView
-import androidx.core.content.FileProvider
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -16,7 +15,6 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -31,18 +29,28 @@ class InstallArgs {
 
 @TauriPlugin
 class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
-    private val folder get() = File(activity.cacheDir, "updates")
+    private val downloads get() = activity.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
+    private val saved get() = activity.getSharedPreferences("codenow-update", Context.MODE_PRIVATE)
 
-    // A new start means the downloaded APK was installed or abandoned.
+    // A new start means the downloaded APK was installed or abandoned: drop a finished download and its file.
     override fun load(webView: WebView) {
-        folder.deleteRecursively()
+        val id = saved.getLong("download", -1)
+        if (id < 0) return
+        val done = downloads.query(DownloadManager.Query().setFilterById(id)).use { cursor ->
+            !cursor.moveToFirst() || cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)) in
+                setOf(DownloadManager.STATUS_SUCCESSFUL, DownloadManager.STATUS_FAILED)
+        }
+        if (done) {
+            downloads.remove(id)
+            saved.edit().remove("download").apply()
+        }
     }
 
     private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
         connectTimeout = 15000
         readTimeout = 60000
         setRequestProperty("User-Agent", "CodeNow")
-        setRequestProperty("Accept", if (url == RELEASES) "application/vnd.github+json" else "application/octet-stream")
+        setRequestProperty("Accept", "application/vnd.github+json")
         if (responseCode !in 200..299) throw Exception("Request failed ($responseCode)")
     }
 
@@ -63,34 +71,25 @@ class UpdatePlugin(private val activity: Activity) : Plugin(activity) {
         }.start()
     }
 
+    // The download manager posts the notification that opens the system installer, so CodeNow itself never
+    // holds the install-apps permission; Android asks for it (for Downloads) only when the user installs.
     @Command
     fun install(invoke: Invoke) {
         val url = invoke.parseArgs(InstallArgs::class.java).url
         if (!url.startsWith(DOWNLOADS) || !url.endsWith("/$APK")) return invoke.reject("Not a CodeNow release APK")
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !activity.packageManager.canRequestPackageInstalls()) {
-            activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${activity.packageName}")))
-            return invoke.reject("Allow CodeNow to install apps, then install the update again.")
+        try {
+            val previous = saved.getLong("download", -1)
+            if (previous >= 0) downloads.remove(previous)
+            val id = downloads.enqueue(DownloadManager.Request(Uri.parse(url))
+                .setTitle("CodeNow update")
+                .setDescription("Tap to install")
+                .setMimeType("application/vnd.android.package-archive")
+                .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+                .setDestinationInExternalFilesDir(activity, Environment.DIRECTORY_DOWNLOADS, APK))
+            saved.edit().putLong("download", id).apply()
+            invoke.resolve()
+        } catch (error: Exception) {
+            invoke.reject(error.message ?: error.toString())
         }
-        Thread {
-            try {
-                folder.deleteRecursively()
-                folder.mkdirs()
-                val file = File(folder, APK)
-                open(url).inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
-                val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.updates", file)
-                activity.runOnUiThread {
-                    try {
-                        activity.startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri, "application/vnd.android.package-archive")
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK))
-                        invoke.resolve()
-                    } catch (error: Exception) {
-                        invoke.reject(error.message ?: error.toString())
-                    }
-                }
-            } catch (error: Exception) {
-                folder.deleteRecursively()
-                invoke.reject(error.message ?: error.toString())
-            }
-        }.start()
     }
 }

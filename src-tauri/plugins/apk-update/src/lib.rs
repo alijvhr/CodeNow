@@ -1,6 +1,6 @@
-//! Android in-app update: the Kotlin side checks the latest GitHub release, downloads its APK into the app cache and opens
-//! the system installer; the cache is cleared on the next start. Android itself verifies that the APK carries the app's
-//! signing key.
+//! Android in-app update: the Kotlin side checks the latest GitHub release and hands its APK to Android's download manager,
+//! whose notification opens the system installer, so the app holds no install permission; the next start removes the
+//! download. Android itself verifies that the APK carries the app's signing key.
 use serde_json::Value;
 use tauri::{
     AppHandle, Manager, Runtime,

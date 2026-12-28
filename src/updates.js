@@ -1,5 +1,5 @@
-/* Contract: in-app updates. Windows (NSIS), Linux AppImage and .deb use the signed Tauri updater; Android downloads the
-   release APK and opens the system installer. The status bar shows an available update; Settings checks and installs. */
+/* Contract: in-app updates. Windows (NSIS), Linux AppImage and .deb use the signed Tauri updater; Android hands the
+   release APK to the system download manager, whose notification opens the installer. The status bar shows an available update; Settings checks and installs. */
 import { call, native } from './backend.js';
 import { $, el, toast } from './ui.js';
 
@@ -61,9 +61,8 @@ export const installUpdate = async () => {
     installing = true;
     try {
         if (platform === 'android') {
-            say(`Downloading CodeNow ${update.version}…`);
             await call('plugin:apk-update|install', { url: update.url });
-            say('Confirm the installation in the Android installer.');
+            say(`Downloading CodeNow ${update.version}: tap the "CodeNow update" notification when it finishes to install it.`);
             return;
         }
         let total = 0;
