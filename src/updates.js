@@ -1,7 +1,8 @@
 /* Contract: in-app updates. Windows (NSIS), Linux AppImage and .deb use the signed Tauri updater; Android hands the
-   release APK to the system download manager, whose notification opens the installer. The status bar shows an available update; Settings checks and installs. */
+   release APK to the system download manager, whose notification opens the installer. The status bar shows an available update; Settings and the welcome screen check and install. */
 import { call, native } from './backend.js';
 import { $, el, toast } from './ui.js';
+import { icon } from './icons.js';
 
 let platform = null;
 let installed = '';
@@ -87,6 +88,26 @@ export const installUpdate = async () => {
     }
 };
 
+/** The welcome screen's update card: hidden in the browser preview; checks, then installs the found update. */
+export const welcomeUpdate = () => {
+    const title = el('strong');
+    const hint = el('span.muted');
+    const button = el('button.welcome-vault.welcome-update', { type: 'button', hidden: true, onclick: () => (update ? installUpdate() : checkForUpdate()) },
+        icon(update ? 'download' : 'refresh-cw'), el('span', {}, title, hint));
+    const draw = () => {
+        if (!button.isConnected && button.dataset.shown) { document.removeEventListener('updatechange', draw); return; }
+        button.dataset.shown = '';
+        button.hidden = !platform;
+        button.firstChild.replaceWith(icon(update ? 'download' : 'refresh-cw'));
+        title.textContent = update ? `Update to ${update.version}` : 'Check for updates';
+        hint.textContent = status.text || `Installed version ${installed}`;
+        button.disabled = installing || Boolean(checking);
+    };
+    document.addEventListener('updatechange', draw);
+    draw();
+    return button;
+};
+
 /** The Updates part of the Settings dialog. */
 export const updateSection = () => {
     if (!platform) return null;
@@ -109,6 +130,7 @@ export const startUpdates = async () => {
     platform = await call('update_platform').catch(() => null);
     if (!platform) return;
     installed = await import('@tauri-apps/api/app').then(({ getVersion }) => getVersion()).catch(() => '');
+    render();
     $('[data-status-update]')?.addEventListener('click', installUpdate);
     setTimeout(() => checkForUpdate(true), 5000);
 };

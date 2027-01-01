@@ -5,6 +5,7 @@ import { fs, run, ssh, targetOf, join, parentOf, baseName, native } from './back
 import { app } from './state.js';
 import { el, emit, modal, askText, confirmAction, toast, busy, iconButton } from './ui.js';
 import { icon } from './icons.js';
+import { welcomeUpdate } from './updates.js';
 import { moveOldConnections, resolveSshKey, vault } from './vault.js';
 import { closeAll } from './workbench.js';
 
@@ -269,6 +270,7 @@ export const renderWelcome = () => {
                 action('folder-open', 'Open folder', 'A folder on this device', openLocal, true),
                 action('server', 'Open on SSH host', 'Nothing is installed on the server', openRemote),
                 action('git-branch', 'Clone repository', 'Here or on an SSH host', clone)),
+            welcomeUpdate(),
             el('button.welcome-vault', { type: 'button', onclick: vaultDialog, title: sync.signedIn ? sync.server : 'Sign in to sync with ControlNow' },
                 icon(sync.signedIn ? 'cloud' : 'lock'),
                 el('span', {}, el('strong', {}, sync.signedIn ? 'Vault' : 'Vault: this device only'),
