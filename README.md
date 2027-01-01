@@ -1,4 +1,4 @@
-# CodeNow
+# <img src="public/logo.svg" width="46" alt=""> CodeNow
 
 CodeNow is a small IDE for Linux, Windows and Android. It edits projects on this device or on any SSH host: nothing is installed on the server, CodeNow talks to `sshd` directly (SFTP for files, exec for Git, search and terminals). It uses JetBrains (IntelliJ) shortcuts and has Git built in.
 

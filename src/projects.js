@@ -262,7 +262,7 @@ export const renderWelcome = () => {
         icon(name), el('span', {}, el('strong', {}, label), el('span.muted', {}, hint)));
     welcome.replaceChildren(el('div.welcome-inner', {},
         el('aside.welcome-side', {},
-            el('header.welcome-head', {}, el('h1', {}, 'CodeNow'),
+            el('header.welcome-head', {}, el('img', { src: '/logo.svg', alt: '', width: 42 }), el('h1', {}, 'CodeNow'),
                 app.project ? iconButton('x', 'Back to project', () => { welcome.hidden = true; }) : null,
                 el('p.muted', {}, 'Local and SSH projects, JetBrains keys, built-in Git.')),
             el('nav.welcome-actions', { 'aria-label': 'Start' },

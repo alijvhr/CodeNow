@@ -4,6 +4,7 @@
 
 | Path | What |
 |---|---|
+| `public/logo.svg`, `public/icon.svg` | Transparent welcome logo and square favicon. Regenerate the native icons with `npx tauri icon public/icon.svg`. |
 | `src-tauri/src/ssh.rs` | SSH transport (russh): host-key pinning, password, key, agent and `~/.ssh` key authentication, one pooled connection with its SFTP session per connection profile, exec with exit code and separate stdout/stderr. Taken from ControlNow's `ssh.rs`. |
 | `src-tauri/src/fsops.rs` | File and process operations on a target (`local` or `ssh`): list, read (UTF-8, ≤10 MiB), bytes (≤50 MiB), atomic write through a temp file with an optional SHA-256 check that the file did not change since it was read (on SSH the check and the `mv` run in one remote shell), create, rename, delete, and `run` (a program with arguments, no shell; on SSH the arguments are single-quoted). |
 | `src-tauri/src/terminal.rs` | Terminals: an SSH PTY channel, or a local PTY (`portable-pty`, desktop only). Output is sent base64-encoded over a Tauri channel. |
